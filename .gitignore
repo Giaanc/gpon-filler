@@ -1,0 +1,17 @@
+# Salidas de compilación
+bin/
+obj/
+app/
+publish/
+*.pdb
+
+# IDE
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+
+# Python
+__pycache__/
+*.pyc
