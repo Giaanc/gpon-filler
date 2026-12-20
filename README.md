@@ -1,10 +1,10 @@
-# Relleno GPON
+# GPON Filler
 
 **English** · [Español](README.es.md)
 
 A Windows tray app that **keeps your GPON fiber upstream "awake"** to lower and stabilize latency. It sends a small, evenly spaced UDP stream (~1 Mbps) to **a server you own**, so the ISP's optical line terminal stops making you wait for an upstream transmission slot.
 
-*"Relleno" is Spanish for "filler". The app UI is in Spanish.*
+*The app UI is in English, or in Spanish when Windows is set to Spanish.*
 
 ## The problem
 
@@ -14,7 +14,7 @@ That is why **ping goes down while you download something and up when you're idl
 
 ## The fix
 
-Relleno GPON sends **2,000 UDP packets of 64 bytes per second** (~1 Mbps), evenly spaced (one every ~0.5 ms), to your own server, which silently drops them. The OLT keeps granting you slots and game packets go out immediately.
+GPON Filler sends **2,000 UDP packets of 64 bytes per second** (~1 Mbps), evenly spaced (one every ~0.5 ms), to your own server, which silently drops them. The OLT keeps granting you slots and game packets go out immediately.
 
 What matters is **not the amount of data but never leaving gaps longer than ~1 ms**. The same packets sent in bursts every 5 ms barely help.
 
@@ -48,12 +48,12 @@ The effect depends on how your ISP configures its OLT. Measure your own line bef
 ## Install
 
 ```powershell
-git clone https://github.com/Giaanc/relleno-gpon
-cd relleno-gpon\src\RellenoGPON
+git clone https://github.com/Giaanc/gpon-filler
+cd gpon-filler\src\GPONFiller
 dotnet publish -c Release -o app
 ```
 
-Copy the `app` folder to `C:\Program Files\RellenoGPON\` and create a shortcut to `RellenoGPON.exe`. Avoid running it from Desktop or Downloads: some anti-cheats (BattlEye) report processes running from those folders as telemetry.
+Copy the `app` folder to `C:\Program Files\GPONFiller\` and create a shortcut to `GPONFiller.exe`. Avoid running it from Desktop or Downloads: some anti-cheats (BattlEye) report processes running from those folders as telemetry.
 
 ### On your server
 
@@ -71,14 +71,14 @@ sudo ufw deny 40000/udp
 - **Left-click** the tray icon: pause/resume (green = active, grey = paused).
 - **Right-click:** status and real packets/s, rate (1,000 or 2,000), change destination, about, exit.
 - It does not start with Windows. Open it to play, close it when done.
-- Settings: `%APPDATA%\RellenoGPON\config.json`.
+- Settings: `%APPDATA%\GPONFiller\config.json`.
 
 ### Without the gaming PC
 
-[`scripts/relleno_gpon.py`](scripts/relleno_gpon.py) does the same on anything with Python (Windows, Linux, a Raspberry Pi, an OpenWrt router). The grant wait applies to the whole ONT, so the filler works even from another device on your network.
+[`scripts/gpon_filler.py`](scripts/gpon_filler.py) does the same on anything with Python (Windows, Linux, a Raspberry Pi, an OpenWrt router). The grant wait applies to the whole ONT, so the filler works even from another device on your network.
 
 ```bash
-python relleno_gpon.py --host 203.0.113.10 --port 40000 --pps 2000
+python gpon_filler.py --host 203.0.113.10 --port 40000 --pps 2000
 ```
 
 ## Does it help on my line?

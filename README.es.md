@@ -1,10 +1,12 @@
-# Relleno GPON
+# GPON Filler
 
 [English](README.md) · **Español**
 
 App de bandeja para Windows que **mantiene activa la subida de tu fibra GPON** para bajar la latencia y estabilizar el ping. Envía un flujo pequeño y parejo de paquetes UDP (~1 Mbps) hacia **un servidor tuyo**, y con eso la central del proveedor deja de hacerte esperar turno para subir datos.
 
-![icono](src/RellenoGPON/app.ico)
+*La interfaz está en inglés, o en español si Windows está en español.*
+
+![icono](src/GPONFiller/app.ico)
 
 ## El problema
 
@@ -14,7 +16,7 @@ Por eso pasa algo que parece absurdo: **el ping baja cuando estás descargando a
 
 ## La solución
 
-Relleno GPON envía **2.000 paquetes UDP de 64 bytes por segundo** (~1 Mbps), repartidos de forma pareja (uno cada ~0,5 ms), hacia un servidor tuyo que los descarta. La OLT te sigue dando turnos todo el tiempo y los paquetes del juego salen de inmediato.
+GPON Filler envía **2.000 paquetes UDP de 64 bytes por segundo** (~1 Mbps), repartidos de forma pareja (uno cada ~0,5 ms), hacia un servidor tuyo que los descarta. La OLT te sigue dando turnos todo el tiempo y los paquetes del juego salen de inmediato.
 
 Lo importante **no es la cantidad de datos, sino que no haya pausas de más de ~1 ms**. Mandar lo mismo en ráfagas cada 5 ms casi no sirve.
 
@@ -48,12 +50,12 @@ El efecto depende de cómo tu proveedor configure su OLT. Mídelo en tu línea a
 ## Instalación
 
 ```powershell
-git clone https://github.com/Giaanc/relleno-gpon
-cd relleno-gpon\src\RellenoGPON
+git clone https://github.com/Giaanc/gpon-filler
+cd gpon-filler\src\GPONFiller
 dotnet publish -c Release -o app
 ```
 
-Copia la carpeta `app` a `C:\Program Files\RellenoGPON\` y crea un acceso directo a `RellenoGPON.exe`. Mejor fuera del Escritorio y de Descargas: algunos antitrampas (BattlEye) reportan como telemetría los procesos que corren desde esas carpetas.
+Copia la carpeta `app` a `C:\Program Files\GPONFiller\` y crea un acceso directo a `GPONFiller.exe`. Mejor fuera del Escritorio y de Descargas: algunos antitrampas (BattlEye) reportan como telemetría los procesos que corren desde esas carpetas.
 
 ### En tu servidor
 
@@ -71,14 +73,14 @@ sudo ufw deny 40000/udp
 - **Clic izquierdo** en el ícono: pausar o reanudar (verde = activo, gris = pausado).
 - **Clic derecho:** estado y paquetes por segundo reales, ritmo (1.000 o 2.000), cambiar destino, acerca de, salir.
 - No se inicia sola con Windows. Ábrela al jugar y ciérrala al terminar.
-- Configuración: `%APPDATA%\RellenoGPON\config.json`.
+- Configuración: `%APPDATA%\GPONFiller\config.json`.
 
 ### Alternativa sin el PC de juego
 
-[`scripts/relleno_gpon.py`](scripts/relleno_gpon.py) hace lo mismo en cualquier equipo con Python (Windows, Linux, una Raspberry Pi, un router con OpenWrt). La espera de turno es de toda la ONT, así que el relleno sirve aunque corra en otro equipo de la casa.
+[`scripts/gpon_filler.py`](scripts/gpon_filler.py) hace lo mismo en cualquier equipo con Python (Windows, Linux, una Raspberry Pi, un router con OpenWrt). La espera de turno es de toda la ONT, así que el relleno sirve aunque corra en otro equipo de la casa.
 
 ```bash
-python relleno_gpon.py --host 203.0.113.10 --port 40000 --pps 2000
+python gpon_filler.py --host 203.0.113.10 --port 40000 --pps 2000
 ```
 
 ## Cómo saber si te sirve

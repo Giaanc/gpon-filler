@@ -1,31 +1,36 @@
-// Relleno GPON: app de bandeja que mantiene un flujo pequeño y constante de subida (UDP de 64 B)
-// hacia un servidor propio, para que la central de fibra (OLT) no haga esperar turno a la ONT.
+// GPON Filler: a tray app that keeps a small, evenly spaced upstream stream (64-byte UDP packets)
+// flowing to a server you own, so the ISP's optical line terminal (OLT) keeps granting upstream
+// slots to your ONT and your packets don't wait for DBA polling.
 //
-// - Clic izquierdo en el ícono: pausar / reanudar. Clic derecho: menú (ritmo, destino, acerca de, salir).
-// - Configuración en %APPDATA%\RellenoGPON\config.json. No se inicia sola con Windows.
-// - No toca ningún juego (no lee memoria, no inyecta nada, no usa drivers): solo envía paquetes UDP.
+// - Left-click the tray icon: pause / resume. Right-click: menu (rate, destination, about, exit).
+// - Settings in %APPDATA%\GPONFiller\config.json. It does not start with Windows.
+// - It never touches any game (no memory access, no injection, no drivers): it only sends UDP packets.
+// - UI language: English by default, Spanish when Windows' display language is Spanish.
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 
-namespace RellenoGPON;
+namespace GPONFiller;
 
 static class Program
 {
-    public const string RepoUrl = "https://github.com/Giaanc/relleno-gpon";
+    public const string AppName = "GPON Filler";
+    public const string RepoUrl = "https://github.com/Giaanc/gpon-filler";
 
     [STAThread]
     static void Main()
     {
-        using var mutex = new Mutex(true, @"Local\RellenoGPON", out bool first);
+        using var mutex = new Mutex(true, @"Local\GPONFiller", out bool first);
         if (!first)
         {
-            MessageBox.Show("Relleno GPON ya está abierto. Búscalo en la bandeja del sistema.", "Relleno GPON",
-                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(T.L("GPON Filler is already running. Look for it in the system tray.",
+                                "GPON Filler ya está abierto. Búscalo en la bandeja del sistema."),
+                AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         ApplicationConfiguration.Initialize();
@@ -36,13 +41,22 @@ static class Program
         Assembly.GetExecutingAssembly().GetName().Version is { } v ? $"{v.Major}.{v.Minor}.{v.Build}" : "?";
 }
 
+/// <summary>Minimal localization: English by default, Spanish if the Windows UI language is Spanish.</summary>
+static class T
+{
+    public static readonly bool Es =
+        CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("es", StringComparison.OrdinalIgnoreCase);
+
+    public static string L(string en, string es) => Es ? es : en;
+}
+
 sealed class Config
 {
-    public string Host { get; set; } = "";       // sin destino por defecto: cada usuario pone SU servidor
-    public int Port { get; set; } = 40000;       // UDP; en el servidor conviene `ufw deny 40000/udp` (descarta sin responder)
+    public string Host { get; set; } = "";       // no default destination: every user sets THEIR OWN server
+    public int Port { get; set; } = 40000;       // UDP; on the server, `ufw deny 40000/udp` drops it without replying
     public int Pps { get; set; } = 2000;
 
-    static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RellenoGPON");
+    static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GPONFiller");
     static readonly string FilePath = Path.Combine(Dir, "config.json");
 
     public bool HasDestination => IPAddress.TryParse(Host, out var ip) && ip.AddressFamily == AddressFamily.InterNetwork;
@@ -62,7 +76,7 @@ sealed class Config
                 }
             }
         }
-        catch { /* config dañada: se usan los valores por defecto */ }
+        catch { /* corrupt settings: fall back to defaults */ }
         return new Config();
     }
 
@@ -100,7 +114,7 @@ sealed class Sender : IDisposable
     public Sender(IPEndPoint? dest, int pps)
     {
         _dest = dest; _pps = pps;
-        _thread = new Thread(Run) { IsBackground = true, Name = "relleno", Priority = ThreadPriority.AboveNormal };
+        _thread = new Thread(Run) { IsBackground = true, Name = "filler", Priority = ThreadPriority.AboveNormal };
         _thread.Start();
     }
 
@@ -119,10 +133,10 @@ sealed class Sender : IDisposable
     void Run()
     {
         using var sock = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-        // Que un eventual ICMP "puerto cerrado" del servidor no se convierta en errores del socket.
+        // Keep a possible ICMP "port unreachable" from the server from turning into socket errors.
         try { sock.IOControl(SIO_UDP_CONNRESET, new byte[4], null); } catch { }
-        var pkt = new byte[36];               // 36 B de carga = 64 B en IP
-        Array.Fill(pkt, (byte)'r');
+        var pkt = new byte[36];               // 36-byte payload = 64 bytes at the IP layer
+        Array.Fill(pkt, (byte)'f');
 
         IntPtr timer = CreateWaitableTimerExW(IntPtr.Zero, null, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
         if (timer == IntPtr.Zero)
@@ -150,16 +164,17 @@ sealed class Sender : IDisposable
                     sent = 0;
                     sw.Restart();
                 }
-                if (dest == null) { Thread.Sleep(500); continue; }   // sin destino configurado: no envía nada
+                if (dest == null) { Thread.Sleep(500); continue; }   // no destination configured: send nothing
 
-                // Pausa de 0,2 ms pedida; Windows la cumple en ~0,5 ms con muy poca variación.
+                // Ask for a 0.2 ms wait; Windows honors it as ~0.5 ms with very little jitter.
+                // What matters is never leaving gaps longer than ~1 ms between packets.
                 long due100ns = -2000;
                 SetWaitableTimer(timer, ref due100ns, 0, IntPtr.Zero, IntPtr.Zero, false);
                 WaitForSingleObject(timer, 0xFFFFFFFF);
 
                 long target = (long)(sw.Elapsed.TotalSeconds * pps);
                 long due = target - sent;
-                long cap = Math.Max(1, pps / 50);      // tras un atraso no se manda ráfaga: se descarta el atraso
+                long cap = Math.Max(1, pps / 50);      // after a stall, drop the backlog instead of bursting
                 if (due > cap) { sent = target - cap; due = cap; }
                 for (long i = 0; i < due; i++)
                 {
@@ -208,14 +223,14 @@ sealed class TrayApp : ApplicationContext
         _iconOff = MakeIcon(Color.FromArgb(139, 148, 158));
 
         _status = new ToolStripMenuItem("") { Enabled = false };
-        _toggle = new ToolStripMenuItem("Pausar", null, (_, _) => Toggle());
-        _r1000 = new ToolStripMenuItem("1000 paquetes/s (~0,5 Mbps)", null, (_, _) => SetPps(1000));
-        _r2000 = new ToolStripMenuItem("2000 paquetes/s (~1 Mbps)", null, (_, _) => SetPps(2000));
-        var rate = new ToolStripMenuItem("Ritmo");
+        _toggle = new ToolStripMenuItem(T.L("Pause", "Pausar"), null, (_, _) => Toggle());
+        _r1000 = new ToolStripMenuItem(T.L("1000 packets/s (~0.5 Mbps)", "1000 paquetes/s (~0,5 Mbps)"), null, (_, _) => SetPps(1000));
+        _r2000 = new ToolStripMenuItem(T.L("2000 packets/s (~1 Mbps)", "2000 paquetes/s (~1 Mbps)"), null, (_, _) => SetPps(2000));
+        var rate = new ToolStripMenuItem(T.L("Rate", "Ritmo"));
         rate.DropDownItems.AddRange([_r1000, _r2000]);
-        var dest = new ToolStripMenuItem("Cambiar destino…", null, (_, _) => ChangeDest());
-        var about = new ToolStripMenuItem("Acerca de…", null, (_, _) => ShowAbout());
-        var exit = new ToolStripMenuItem("Salir", null, (_, _) => Quit());
+        var dest = new ToolStripMenuItem(T.L("Change destination…", "Cambiar destino…"), null, (_, _) => ChangeDest());
+        var about = new ToolStripMenuItem(T.L("About…", "Acerca de…"), null, (_, _) => ShowAbout());
+        var exit = new ToolStripMenuItem(T.L("Exit", "Salir"), null, (_, _) => Quit());
 
         var menu = new ContextMenuStrip();
         menu.Items.AddRange([_status, new ToolStripSeparator(), _toggle, rate, dest, new ToolStripSeparator(), about, exit]);
@@ -231,12 +246,14 @@ sealed class TrayApp : ApplicationContext
 
         if (_cfg.HasDestination)
         {
-            _icon.ShowBalloonTip(2500, "Relleno GPON activo",
-                $"{_cfg.Pps} paquetes/s hacia {_cfg.Host}:{_cfg.Port}. Clic en el ícono para pausar.", ToolTipIcon.None);
+            _icon.ShowBalloonTip(2500, T.L("GPON Filler active", "GPON Filler activo"),
+                T.L($"{_cfg.Pps} packets/s to {_cfg.Host}:{_cfg.Port}. Click the icon to pause.",
+                    $"{_cfg.Pps} paquetes/s hacia {_cfg.Host}:{_cfg.Port}. Clic en el ícono para pausar."),
+                ToolTipIcon.None);
         }
         else
         {
-            // Primer uso: sin destino no se envía nada; se pide el servidor propio del usuario.
+            // First run: nothing is sent until the user sets their own server.
             var t = new System.Windows.Forms.Timer { Interval = 300 };
             t.Tick += (_, _) => { t.Stop(); t.Dispose(); ChangeDest(); };
             t.Start();
@@ -253,7 +270,7 @@ sealed class TrayApp : ApplicationContext
             using var b = new SolidBrush(c);
             g.FillEllipse(b, 2, 2, 28, 28);
             using var p = new Pen(Color.White, 3.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-            g.DrawLine(p, 16, 24, 16, 9);     // flecha hacia arriba = subida
+            g.DrawLine(p, 16, 24, 16, 9);     // up arrow = upstream
             g.DrawLine(p, 16, 9, 10, 15);
             g.DrawLine(p, 16, 9, 22, 15);
         }
@@ -277,16 +294,19 @@ sealed class TrayApp : ApplicationContext
         bool active = !paused && _cfg.HasDestination;
         _icon.Icon = active ? _iconOn : _iconOff;
         if (!_cfg.HasDestination)
-            _status.Text = "Sin destino: configura tu servidor en \"Cambiar destino…\"";
+            _status.Text = T.L("No destination: set your server in \"Change destination…\"",
+                               "Sin destino: configura tu servidor en \"Cambiar destino…\"");
         else
-            _status.Text = (paused ? "Pausado" : $"Activo · {_rate:0} paq/s") + $" → {_cfg.Host}:{_cfg.Port}"
-                           + (_sender.HighResTimer ? "" : " (temporizador básico)");
-        _toggle.Text = paused ? "Reanudar" : "Pausar";
+            _status.Text = (paused ? T.L("Paused", "Pausado") : T.L($"Active · {_rate:0} pkt/s", $"Activo · {_rate:0} paq/s"))
+                           + $" → {_cfg.Host}:{_cfg.Port}"
+                           + (_sender.HighResTimer ? "" : T.L(" (basic timer)", " (temporizador básico)"));
+        _toggle.Text = paused ? T.L("Resume", "Reanudar") : T.L("Pause", "Pausar");
         _toggle.Enabled = _cfg.HasDestination;
         _r1000.Checked = _cfg.Pps == 1000;
         _r2000.Checked = _cfg.Pps == 2000;
-        string tip = !_cfg.HasDestination ? "Relleno GPON: sin destino"
-                   : paused ? "Relleno GPON: pausado" : $"Relleno GPON: activo ({_cfg.Pps} paq/s)";
+        string tip = !_cfg.HasDestination ? T.L("GPON Filler: no destination", "GPON Filler: sin destino")
+                   : paused ? T.L("GPON Filler: paused", "GPON Filler: pausado")
+                   : T.L($"GPON Filler: active ({_cfg.Pps} pkt/s)", $"GPON Filler: activo ({_cfg.Pps} paq/s)");
         _icon.Text = tip.Length > 60 ? tip[..60] : tip;
     }
 
@@ -341,7 +361,7 @@ sealed class DestForm : Form
 
     public DestForm(string host, int port)
     {
-        Text = "Relleno GPON: destino";
+        Text = T.L("GPON Filler: destination", "GPON Filler: destino");
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
@@ -355,18 +375,23 @@ sealed class DestForm : Form
         var info = new Label
         {
             AutoSize = true, MaximumSize = new Size(340, 0),
-            Text = "IP (IPv4) y puerto UDP de un servidor TUYO (por ejemplo un VPS). " +
-                   "No hace falta un programa escuchando: en el servidor basta con descartar ese puerto " +
-                   "(Linux: sudo ufw deny 40000/udp). No apuntes a servidores de terceros ni a routers de tu ISP."
+            Text = T.L(
+                "IPv4 address and UDP port of a server YOU own (e.g. a VPS). Nothing needs to listen: " +
+                "just drop that port on the server (Linux: sudo ufw deny 40000/udp). " +
+                "Don't point it at third-party servers or your ISP's routers.",
+                "IP (IPv4) y puerto UDP de un servidor TUYO (por ejemplo un VPS). No hace falta un programa " +
+                "escuchando: en el servidor basta con descartar ese puerto (Linux: sudo ufw deny 40000/udp). " +
+                "No apuntes a servidores de terceros ni a routers de tu proveedor.")
         };
-        var ok = new Button { Text = "Guardar", DialogResult = DialogResult.None, AutoSize = true };
-        var cancel = new Button { Text = "Cancelar", DialogResult = DialogResult.Cancel, AutoSize = true };
+        var ok = new Button { Text = T.L("Save", "Guardar"), DialogResult = DialogResult.None, AutoSize = true };
+        var cancel = new Button { Text = T.L("Cancel", "Cancelar"), DialogResult = DialogResult.Cancel, AutoSize = true };
         ok.Click += (_, _) =>
         {
             if (!IPAddress.TryParse(Host, out var ip) || ip.AddressFamily != AddressFamily.InterNetwork)
             {
-                MessageBox.Show(this, "Escribe una IPv4 válida de tu servidor, por ejemplo 203.0.113.10.", Text,
-                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, T.L("Enter a valid IPv4 address of your server, e.g. 203.0.113.10.",
+                                          "Escribe una IPv4 válida de tu servidor, por ejemplo 203.0.113.10."),
+                    Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             DialogResult = DialogResult.OK;
@@ -377,7 +402,7 @@ sealed class DestForm : Form
         var grid = new TableLayoutPanel { AutoSize = true, ColumnCount = 2 };
         grid.Controls.Add(new Label { Text = "IP:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
         grid.Controls.Add(_host, 1, 0);
-        grid.Controls.Add(new Label { Text = "Puerto UDP:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 1);
+        grid.Controls.Add(new Label { Text = T.L("UDP port:", "Puerto UDP:"), AutoSize = true, Anchor = AnchorStyles.Left }, 0, 1);
         grid.Controls.Add(_port, 1, 1);
         var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };
         buttons.Controls.AddRange([cancel, ok]);
@@ -389,13 +414,31 @@ sealed class DestForm : Form
 
 sealed class AboutForm : Form
 {
-    const string Why =
+    const string WhyEn =
+        "Why does it exist?\r\n" +
+        "On GPON fiber, the ISP's optical line terminal (OLT) hands out upstream slots to every home on the same " +
+        "port. When your line is idle, the OLT polls you less often, so every packet leaving your home (a game " +
+        "packet, for example) waits 1-2 ms for its turn. That's why ping drops while you download something and " +
+        "rises when you're idle.\r\n\r\n" +
+        "GPON Filler sends a small, evenly spaced upstream stream (2,000 UDP packets of 64 bytes per second, " +
+        "~1 Mbps) to a server you own. The OLT never lets your line \"fall asleep\" and game packets go out " +
+        "immediately. What matters is not the amount of data but never leaving gaps longer than ~1 ms.\r\n\r\n" +
+        "Measured on a residential GPON line in Chile (December 2026): median to the ISP's first router went from " +
+        "2.7 to 1.4 ms and p90 from 3.0 to 1.8 ms. Valorant, CS2 and League of Legends dropped ~1 ms with much " +
+        "steadier latency (better hit registration).\r\n\r\n" +
+        "What it does NOT do: it never opens or touches a game, reads no memory, injects no code, simulates no " +
+        "keyboard or mouse, captures no screen, uses no drivers, needs no admin rights, and doesn't alter game " +
+        "traffic. It only sends packets to your own server, which drops them.\r\n\r\n" +
+        "It was born from a personal latency investigation: the sources (ITU-T G.984.3, G.Sup66, G.Sup79, gamer " +
+        "forums in several countries) document the effect, but nobody had published a lightweight fix.";
+
+    const string WhyEs =
         "¿Por qué existe?\r\n" +
         "En una fibra GPON, la central del proveedor (OLT) reparte los turnos de subida entre todas las casas " +
         "conectadas. Cuando tu línea está en reposo, la OLT te revisa con menos frecuencia, y cada paquete " +
         "que sale de tu casa (por ejemplo, el de un juego) espera entre 1 y 2 ms a que le toque su turno. " +
         "Por eso el ping baja cuando descargas algo y sube cuando no haces nada.\r\n\r\n" +
-        "Relleno GPON envía un flujo pequeño y parejo de subida (2.000 paquetes UDP de 64 bytes por segundo, " +
+        "GPON Filler envía un flujo pequeño y parejo de subida (2.000 paquetes UDP de 64 bytes por segundo, " +
         "~1 Mbps) hacia un servidor tuyo. Así la OLT nunca te deja \"dormido\" y los paquetes del juego salen " +
         "de inmediato. Lo importante no es la cantidad de datos, sino que no haya pausas de más de ~1 ms.\r\n\r\n" +
         "Resultado medido en una fibra GPON residencial en Chile (diciembre de 2026): mediana al primer router " +
@@ -409,7 +452,7 @@ sealed class AboutForm : Form
 
     public AboutForm(Icon icon)
     {
-        Text = "Acerca de Relleno GPON";
+        Text = T.L("About GPON Filler", "Acerca de GPON Filler");
         Icon = icon;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
@@ -423,25 +466,27 @@ sealed class AboutForm : Form
         {
             AutoSize = true,
             Font = new Font(SystemFonts.MessageBoxFont ?? DefaultFont, FontStyle.Bold),
-            Text = $"Relleno GPON v{Program.Version}"
+            Text = $"{Program.AppName} v{Program.Version}"
         };
         var tagline = new Label
         {
             AutoSize = true, MaximumSize = new Size(480, 0),
-            Text = "Mantiene activa la subida de tu fibra GPON para bajar la latencia y estabilizar el ping."
+            Text = T.L("Keeps your GPON fiber upstream active to lower and stabilize ping.",
+                       "Mantiene activa la subida de tu fibra GPON para bajar y estabilizar el ping.")
         };
         var body = new TextBox
         {
             Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
-            Width = 480, Height = 260, Text = Why, BackColor = SystemColors.Window, TabStop = false
+            Width = 480, Height = 260, Text = T.L(WhyEn, WhyEs), BackColor = SystemColors.Window, TabStop = false
         };
         var link = new LinkLabel { AutoSize = true, Text = Program.RepoUrl };
         link.LinkClicked += (_, _) =>
         {
             try { Process.Start(new ProcessStartInfo(Program.RepoUrl) { UseShellExecute = true }); } catch { }
         };
-        var license = new Label { AutoSize = true, Text = "Código abierto, licencia MIT · © 2026 Giaanc" };
-        var close = new Button { Text = "Cerrar", DialogResult = DialogResult.OK, AutoSize = true };
+        var license = new Label { AutoSize = true, Text = T.L("Open source, MIT license · © 2026 Giaanc",
+                                                              "Código abierto, licencia MIT · © 2026 Giaanc") };
+        var close = new Button { Text = T.L("Close", "Cerrar"), DialogResult = DialogResult.OK, AutoSize = true };
         AcceptButton = close;
         CancelButton = close;
 
