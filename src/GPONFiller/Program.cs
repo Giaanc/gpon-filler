@@ -22,6 +22,7 @@ static class Program
 {
     public const string AppName = "GPON Filler";
     public const string RepoUrl = "https://github.com/Giaanc/gpon-filler";
+    public const string WebUrl = "https://giaanc.cl/";
 
     [STAThread]
     static void Main()
@@ -524,11 +525,8 @@ sealed class AboutForm : Form
             Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
             Width = 480, Height = 260, Text = T.L(WhyEn, WhyEs), BackColor = SystemColors.Window, TabStop = false
         };
-        var link = new LinkLabel { AutoSize = true, Text = Program.RepoUrl };
-        link.LinkClicked += (_, _) =>
-        {
-            try { Process.Start(new ProcessStartInfo(Program.RepoUrl) { UseShellExecute = true }); } catch { }
-        };
+        var link = MakeLink(Program.RepoUrl);
+        var web = MakeLink(Program.WebUrl);
         var license = new Label { AutoSize = true, Text = T.L("Open source, MIT license · © 2026 Giaanc",
                                                               "Código abierto, licencia MIT · © 2026 Giaanc") };
         var close = new Button { Text = T.L("Close", "Cerrar"), DialogResult = DialogResult.OK, AutoSize = true };
@@ -536,7 +534,17 @@ sealed class AboutForm : Form
         CancelButton = close;
 
         var root = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown };
-        root.Controls.AddRange([title, tagline, body, link, license, close]);
+        root.Controls.AddRange([title, tagline, body, link, web, license, close]);
         Controls.Add(root);
+    }
+
+    static LinkLabel MakeLink(string url)
+    {
+        var l = new LinkLabel { AutoSize = true, Text = url };
+        l.LinkClicked += (_, _) =>
+        {
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+        };
+        return l;
     }
 }
