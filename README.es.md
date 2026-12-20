@@ -4,7 +4,7 @@
 
 App de bandeja para Windows que **mantiene activa la subida de tu fibra GPON** para bajar la latencia y estabilizar el ping. Envía un flujo pequeño y parejo de paquetes UDP (~1 Mbps) hacia **un servidor tuyo**, y con eso la central del proveedor deja de hacerte esperar turno para subir datos.
 
-*La interfaz está en inglés, o en español si Windows está en español.*
+*La interfaz sigue el idioma de Windows (inglés o español) y se puede cambiar en Configuración → Idioma.*
 
 ![icono](src/GPONFiller/app.ico)
 
@@ -71,7 +71,7 @@ sudo ufw deny 40000/udp
 
 - Al abrirla por primera vez pide la **IP y el puerto UDP** de tu servidor.
 - **Clic izquierdo** en el ícono: pausar o reanudar (verde = activo, gris = pausado).
-- **Clic derecho:** estado y paquetes por segundo reales, ritmo (1.000 o 2.000), cambiar destino, acerca de, salir.
+- **Clic derecho:** estado y paquetes por segundo reales, **Configuración** (ritmo 1.000 o 2.000, cambiar destino, idioma: automático / English / Español), acerca de, salir.
 - No se inicia sola con Windows. Ábrela al jugar y ciérrala al terminar.
 - Configuración: `%APPDATA%\GPONFiller\config.json`.
 

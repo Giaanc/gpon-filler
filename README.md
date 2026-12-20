@@ -4,7 +4,7 @@
 
 A Windows tray app that **keeps your GPON fiber upstream "awake"** to lower and stabilize latency. It sends a small, evenly spaced UDP stream (~1 Mbps) to **a server you own**, so the ISP's optical line terminal stops making you wait for an upstream transmission slot.
 
-*The app UI is in English, or in Spanish when Windows is set to Spanish.*
+*The app UI follows the Windows language (English or Spanish) and can be changed in Settings → Language.*
 
 ## The problem
 
@@ -69,9 +69,9 @@ sudo ufw deny 40000/udp
 
 - On first launch it asks for your server's **IP and UDP port**.
 - **Left-click** the tray icon: pause/resume (green = active, grey = paused).
-- **Right-click:** status and real packets/s, rate (1,000 or 2,000), change destination, about, exit.
+- **Right-click:** status and real packets/s, **Settings** (rate 1,000 or 2,000, change destination, language: automatic / English / Español), about, exit.
 - It does not start with Windows. Open it to play, close it when done.
-- Settings: `%APPDATA%\GPONFiller\config.json`.
+- Settings file: `%APPDATA%\GPONFiller\config.json`.
 
 ### Without the gaming PC
 

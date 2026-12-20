@@ -2,10 +2,11 @@
 // flowing to a server you own, so the ISP's optical line terminal (OLT) keeps granting upstream
 // slots to your ONT and your packets don't wait for DBA polling.
 //
-// - Left-click the tray icon: pause / resume. Right-click: menu (rate, destination, about, exit).
+// - Left-click the tray icon: pause / resume. Right-click: menu (Settings: rate, destination, language;
+//   About; Exit).
 // - Settings in %APPDATA%\GPONFiller\config.json. It does not start with Windows.
 // - It never touches any game (no memory access, no injection, no drivers): it only sends UDP packets.
-// - UI language: English by default, Spanish when Windows' display language is Spanish.
+// - UI language: automatic (Spanish if Windows is in Spanish, English otherwise) or forced in Settings.
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Globalization;
@@ -25,6 +26,7 @@ static class Program
     [STAThread]
     static void Main()
     {
+        T.Mode = Config.Load().Language;
         using var mutex = new Mutex(true, @"Local\GPONFiller", out bool first);
         if (!first)
         {
@@ -41,12 +43,17 @@ static class Program
         Assembly.GetExecutingAssembly().GetName().Version is { } v ? $"{v.Major}.{v.Minor}.{v.Build}" : "?";
 }
 
-/// <summary>Minimal localization: English by default, Spanish if the Windows UI language is Spanish.</summary>
+/// <summary>
+/// Minimal localization. Mode "auto" follows the Windows display language (Spanish if it is Spanish,
+/// English otherwise); "en" and "es" force a language. Chosen in Settings → Language.
+/// </summary>
 static class T
 {
-    public static readonly bool Es =
+    static readonly bool SystemEs =
         CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("es", StringComparison.OrdinalIgnoreCase);
 
+    public static string Mode { get; set; } = "auto";
+    public static bool Es => Mode == "es" || (Mode != "en" && SystemEs);
     public static string L(string en, string es) => Es ? es : en;
 }
 
@@ -55,6 +62,7 @@ sealed class Config
     public string Host { get; set; } = "";       // no default destination: every user sets THEIR OWN server
     public int Port { get; set; } = 40000;       // UDP; on the server, `ufw deny 40000/udp` drops it without replying
     public int Pps { get; set; } = 2000;
+    public string Language { get; set; } = "auto"; // "auto" (Windows), "en" or "es"
 
     static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GPONFiller");
     static readonly string FilePath = Path.Combine(Dir, "config.json");
@@ -72,6 +80,7 @@ sealed class Config
                 if (c != null && c.Port is > 0 and < 65536 && c.Pps is >= 100 and <= 10000)
                 {
                     c.Host ??= "";
+                    if (c.Language is not ("auto" or "en" or "es")) c.Language = "auto";
                     return c;
                 }
             }
@@ -207,7 +216,8 @@ sealed class TrayApp : ApplicationContext
     readonly Config _cfg;
     readonly Sender _sender;
     readonly NotifyIcon _icon;
-    readonly ToolStripMenuItem _status, _toggle, _r1000, _r2000;
+    readonly ToolStripMenuItem _status, _toggle, _settings, _rateMenu, _r1000, _r2000, _dest,
+                               _lang, _langAuto, _langEn, _langEs, _about, _exit;
     readonly System.Windows.Forms.Timer _ui;
     readonly Icon _iconOn, _iconOff;
     long _lastTotal;
@@ -222,19 +232,29 @@ sealed class TrayApp : ApplicationContext
         _iconOn = MakeIcon(Color.FromArgb(46, 160, 67));
         _iconOff = MakeIcon(Color.FromArgb(139, 148, 158));
 
+        // Menu: status · Pause/Resume · Settings ▸ (Rate ▸, Change destination…, Language ▸) · About… · Exit.
+        // Texts are set in ApplyTexts() so the language can change at runtime.
         _status = new ToolStripMenuItem("") { Enabled = false };
-        _toggle = new ToolStripMenuItem(T.L("Pause", "Pausar"), null, (_, _) => Toggle());
-        _r1000 = new ToolStripMenuItem(T.L("1000 packets/s (~0.5 Mbps)", "1000 paquetes/s (~0,5 Mbps)"), null, (_, _) => SetPps(1000));
-        _r2000 = new ToolStripMenuItem(T.L("2000 packets/s (~1 Mbps)", "2000 paquetes/s (~1 Mbps)"), null, (_, _) => SetPps(2000));
-        var rate = new ToolStripMenuItem(T.L("Rate", "Ritmo"));
-        rate.DropDownItems.AddRange([_r1000, _r2000]);
-        var dest = new ToolStripMenuItem(T.L("Change destination…", "Cambiar destino…"), null, (_, _) => ChangeDest());
-        var about = new ToolStripMenuItem(T.L("About…", "Acerca de…"), null, (_, _) => ShowAbout());
-        var exit = new ToolStripMenuItem(T.L("Exit", "Salir"), null, (_, _) => Quit());
+        _toggle = new ToolStripMenuItem("", null, (_, _) => Toggle());
+        _r1000 = new ToolStripMenuItem("", null, (_, _) => SetPps(1000));
+        _r2000 = new ToolStripMenuItem("", null, (_, _) => SetPps(2000));
+        _rateMenu = new ToolStripMenuItem("");
+        _rateMenu.DropDownItems.AddRange([_r1000, _r2000]);
+        _dest = new ToolStripMenuItem("", null, (_, _) => ChangeDest());
+        _langAuto = new ToolStripMenuItem("", null, (_, _) => SetLanguage("auto"));
+        _langEn = new ToolStripMenuItem("English", null, (_, _) => SetLanguage("en"));
+        _langEs = new ToolStripMenuItem("Español", null, (_, _) => SetLanguage("es"));
+        _lang = new ToolStripMenuItem("");
+        _lang.DropDownItems.AddRange([_langAuto, _langEn, _langEs]);
+        _settings = new ToolStripMenuItem("");
+        _settings.DropDownItems.AddRange([_rateMenu, _dest, _lang]);
+        _about = new ToolStripMenuItem("", null, (_, _) => ShowAbout());
+        _exit = new ToolStripMenuItem("", null, (_, _) => Quit());
 
         var menu = new ContextMenuStrip();
-        menu.Items.AddRange([_status, new ToolStripSeparator(), _toggle, rate, dest, new ToolStripSeparator(), about, exit]);
+        menu.Items.AddRange([_status, new ToolStripSeparator(), _toggle, _settings, new ToolStripSeparator(), _about, _exit]);
         menu.Opening += (_, _) => RefreshUi();
+        ApplyTexts();
 
         _icon = new NotifyIcon { ContextMenuStrip = menu, Visible = true };
         _icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) Toggle(); };
@@ -280,6 +300,31 @@ sealed class TrayApp : ApplicationContext
         return icon;
     }
 
+    void ApplyTexts()
+    {
+        _r1000.Text = T.L("1000 packets/s (~0.5 Mbps)", "1000 paquetes/s (~0,5 Mbps)");
+        _r2000.Text = T.L("2000 packets/s (~1 Mbps)", "2000 paquetes/s (~1 Mbps)");
+        _rateMenu.Text = T.L("Rate", "Ritmo");
+        _dest.Text = T.L("Change destination…", "Cambiar destino…");
+        _langAuto.Text = T.L("Automatic (Windows)", "Automático (Windows)");
+        _lang.Text = T.L("Language", "Idioma");
+        _settings.Text = T.L("Settings", "Configuración");
+        _about.Text = T.L("About…", "Acerca de…");
+        _exit.Text = T.L("Exit", "Salir");
+        _langAuto.Checked = _cfg.Language == "auto";
+        _langEn.Checked = _cfg.Language == "en";
+        _langEs.Checked = _cfg.Language == "es";
+    }
+
+    void SetLanguage(string mode)
+    {
+        _cfg.Language = mode;
+        _cfg.Save();
+        T.Mode = mode;
+        ApplyTexts();
+        RefreshUi();
+    }
+
     void RefreshUi()
     {
         double secs = _lastT.Elapsed.TotalSeconds;
@@ -294,8 +339,8 @@ sealed class TrayApp : ApplicationContext
         bool active = !paused && _cfg.HasDestination;
         _icon.Icon = active ? _iconOn : _iconOff;
         if (!_cfg.HasDestination)
-            _status.Text = T.L("No destination: set your server in \"Change destination…\"",
-                               "Sin destino: configura tu servidor en \"Cambiar destino…\"");
+            _status.Text = T.L("No destination: Settings → Change destination…",
+                               "Sin destino: Configuración → Cambiar destino…");
         else
             _status.Text = (paused ? T.L("Paused", "Pausado") : T.L($"Active · {_rate:0} pkt/s", $"Activo · {_rate:0} paq/s"))
                            + $" → {_cfg.Host}:{_cfg.Port}"
